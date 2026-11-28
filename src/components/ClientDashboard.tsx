@@ -64,26 +64,36 @@ function emptySupplierRow(supplier: string): SupplierPlanRow {
   return { supplier, skus: 0, units: 0, cost: 0, firstOrder: null, unstableLeadTime: 0, historicalRupture: 0, review: 0 };
 }
 
-// Plano de compra por fornecedor: só unidades financiadas entram em pedido; cálculo determinístico, sem o agente.
+// Plano de compra por fornecedor: soma todos os pedidos financiados da simulação recomendada; cálculo determinístico, sem o agente.
 function buildSupplierPlan(report: Phase3Report, catalogBySku: Map<string, Sku>) {
   const groups = new Map<string, SupplierPlanRow>();
+  const fundedSkusBySupplier = new Map<string, Set<string>>();
+  for (const order of report.recommended.orders) {
+    const sku = catalogBySku.get(order.sku);
+    if (!sku || order.units <= 0) continue;
+    const row = groups.get(sku.supplier) ?? emptySupplierRow(sku.supplier);
+    row.units += order.units;
+    row.cost += order.cost;
+    if (!row.firstOrder || order.date < row.firstOrder) row.firstOrder = order.date;
+    groups.set(sku.supplier, row);
+    const skus = fundedSkusBySupplier.get(sku.supplier) ?? new Set<string>();
+    skus.add(sku.sku);
+    fundedSkusBySupplier.set(sku.supplier, skus);
+  }
   for (const policy of report.recommended.policies) {
     const sku = catalogBySku.get(policy.sku);
     const ending = report.endingInventoryByScenario.recommended[policy.sku];
     if (!sku || !ending) continue;
     const decision = deterministicDecision(policy, ending, sku);
     const row = groups.get(sku.supplier) ?? emptySupplierRow(sku.supplier);
-    if (policy.fundedQuantity > 0) {
-      row.skus += 1;
-      row.units += policy.fundedQuantity;
-      row.cost += policy.fundedQuantity * sku.unitCost;
-      if (policy.firstOrderDate && (!row.firstOrder || policy.firstOrderDate < row.firstOrder)) row.firstOrder = policy.firstOrderDate;
+    if (fundedSkusBySupplier.get(sku.supplier)?.has(sku.sku)) {
       if (policy.leadTime.meanDays > 0 && policy.leadTime.sigmaDays / policy.leadTime.meanDays > 0.5) row.unstableLeadTime += 1;
       if (policy.estimatedLostUnits > 0) row.historicalRupture += 1;
     }
     if (decision.action === "revisar") row.review += 1;
     groups.set(sku.supplier, row);
   }
+  for (const row of groups.values()) row.skus = fundedSkusBySupplier.get(row.supplier)?.size ?? 0;
   const rows = [...groups.values()].filter((row) => row.skus > 0 || row.review > 0).sort((a, b) => b.cost - a.cost);
   const total = rows.reduce((acc, row) => ({
     ...acc, skus: acc.skus + row.skus, units: acc.units + row.units, cost: acc.cost + row.cost,

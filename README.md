@@ -66,7 +66,7 @@ Sensibilidade do T e do SS (cenário A):
 
 Atendimento por janela, com orçamento de R$ 1,97 mi: antes de 20/11 99,81%; Black Friday 85,75%; Natal 59,83%; 23/12 a 29/12 49,18%. Com R$ 5,5 mi: 99,98%, 99,98%, 99,18% e 96,57%.
 
-Plano por fornecedor (cenário recomendado): tabela determinística, sem o agente. Mostra, por fornecedor, SKUs a comprar, unidades, custo financiado, primeiro pedido e sinais de risco. O total de custo bate com o gasto recomendado, R$ 4.999.987,74.
+Plano por fornecedor (cenário recomendado): tabela determinística, sem o agente. Soma todos os pedidos financiados da simulação e mostra, por fornecedor, SKUs a comprar, unidades, custo financiado, primeiro pedido e sinais de risco. A tabela por SKU mostra só o primeiro ciclo de pedido. O total de custo bate com o gasto recomendado, R$ 4.999.987,74.
 
 Reforço de caixa: de R$ 1,97 mi para R$ 5,0 mi são R$ 3,03 mi a mais. A liquidação dos descontinuados gera até R$ 1,30 mi de receita, se 100% das unidades forem vendidas, o que cobre 43% do reforço. Com metade vendida, gera R$ 0,65 mi, ou 21%. Isso é receita, não lucro, e depende de uma elasticidade de preço ainda não medida.
 
@@ -106,8 +106,9 @@ Limitação: não medimos com que frequência o modelo diverge da política dete
 - A simulação é determinística. 98% é resultado do plano sob estas premissas, não garantia de serviço.
 - A sazonalidade vem de um único ano (2025). Não há tendência de crescimento, e janeiro de 2027 não é modelado.
 - No cenário A, pedidos com chegada após 29/12 ficam de fora.
-- Em dias de ruptura a demanda é censurada, então a venda perdida é aproximada.
+- Em dias de ruptura a demanda é censurada, então a venda perdida é aproximada. A demanda base usa esses dias como venda zero, o que subestima a demanda de SKUs com ruptura. Por isso o atendimento de 98% tende a ser otimista para eles. Imputar a demanda nesses dias mudaria todos os resultados; não foi feito.
 - O efeito da liquidação não é medido, pois não há dados de elasticidade.
 - A margem bruta é alta (cerca de 77%). A sensibilidade está acima.
 - Datas são comparadas como texto no formato AAAA-MM-DD. As duplicatas de estoque e compras são removidas na leitura e contadas na seção Qualidade.
 - `/api/agent` é público e não tem limite de taxa. Chamadas em excesso consomem a cota da Groq.
+- Os parâmetros de `parametros.md` estão em `src/lib/config.ts`, com exceção do desconto máximo de liquidação (40%), fixo em `policy.ts`. O app não lê `parametros.md`; os valores foram conferidos à mão.
