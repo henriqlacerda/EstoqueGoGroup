@@ -261,6 +261,12 @@ export default function ClientDashboard({ config }: { config: Phase3Config }) {
         setAgentDecisions((current) => ({ ...current, ...Object.fromEntries(decisions.map((decision) => [decision.sku, decision])) }));
         if (runId !== agentRunIdRef.current) return;
         setAgentReceivedCount(collected.filter((decision) => !decision.fallback).length);
+        if (start + 10 < summary.length) {
+          if (runId !== agentRunIdRef.current) return;
+          setAgentStatus(`Lote ${start / 10 + 1} de ${summary.length / 10} concluído; aguardando 65 s para respeitar o limite da Groq…`);
+          await new Promise<void>((resolve) => setTimeout(resolve, 65_000));
+          if (runId !== agentRunIdRef.current) return;
+        }
       }
       if (runId !== agentRunIdRef.current) return;
       setAgentPreview(collected);
