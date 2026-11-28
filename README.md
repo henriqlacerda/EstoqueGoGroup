@@ -107,6 +107,7 @@ Limitação: não medimos com que frequência o modelo diverge da política dete
 - A sazonalidade vem de um único ano (2025). Não há tendência de crescimento, e janeiro de 2027 não é modelado.
 - No cenário A, pedidos com chegada após 29/12 ficam de fora.
 - Em dias de ruptura a demanda é censurada, então a venda perdida é aproximada. A demanda base usa esses dias como venda zero, o que subestima a demanda de SKUs com ruptura. Por isso o atendimento de 98% tende a ser otimista para eles. Imputar a demanda nesses dias mudaria todos os resultados; não foi feito.
+- **Efeito da ruptura no orçamento:** a demanda base de cada SKU é a média diária da janela base, com os dias de ruptura contados como venda zero. Isso tende a reduzir a demanda projetada, o estoque de segurança e o nível alvo, e portanto o pedido e o orçamento recomendado. O efeito é maior em SKUs com muitos dias sem estoque. A estimativa de venda perdida (291 unidades) conta só dias com estoque zero e venda; dias com estoque zero e venda zero não entram nela. Por isso é um piso, não a medida do efeito. Medir o efeito exige um cenário com demanda imputada nesses dias, que não foi implementado.
 - O efeito da liquidação não é medido, pois não há dados de elasticidade.
 - A margem bruta é alta (cerca de 77%). A sensibilidade está acima.
 - Datas são comparadas como texto no formato AAAA-MM-DD. As duplicatas de estoque e compras são removidas na leitura e contadas na seção Qualidade.
