@@ -35,7 +35,7 @@ Variáveis de ambiente (opcionais, somente no servidor):
 
 ## Regras de cálculo
 
-- **Duplicatas de vendas:** a chave é `(sku, data)`. Mantém-se a primeira linha e as demais são contadas como duplicatas. Não há soma.
+- **Duplicatas:** em vendas e em estoque, a chave é `(sku, data)`; em compras, `(po_id, sku)`. Mantém-se a primeira linha e as demais são removidas e contadas no relatório de qualidade. Não há soma.
 - **Estoque negativo:** ao calcular o saldo de um SKU, valores negativos são limitados a zero.
 - **Lead time:** só entram recebimentos com data de recebimento igual ou posterior ao pedido e não posterior à data de referência. Média em dias arredondada para cima e desvio amostral. Cascata: SKU (com pelo menos 3 amostras), depois fornecedor (pelo menos 3), depois global.
 - **Sazonalidade:** para cada categoria, fator = média diária na campanha de 2025 ÷ média diária da base de 02/07 a 29/09/2025. Black Friday: 20/11 a 30/11. Natal: 01/12 a 22/12. Fora dessas datas, fator 1.
@@ -43,7 +43,7 @@ Variáveis de ambiente (opcionais, somente no servidor):
 - **Alocação do orçamento:** em rodadas e em passos de MOQ, ordenada por score = (preço realizado − custo) × demanda base ÷ custo, ou seja, margem por real, com cobertura como desempate. Cada pedido recebe status financiado, parcial ou não financiado. Depois de um corte, o SKU não recebe mais unidades.
 - **Cenário A:** só entram pedidos com chegada até 29/12, fim do horizonte. Pedidos reais abertos com chegada prevista antes de 01/10 são recebidos no primeiro dia do horizonte.
 - **Níveis de serviço:** 95% (z = 1,645), 98% (z = 2,054, oficial) e 99% (z = 2,326).
-- **Custo de carregamento:** 2,7% ao mês sobre o estoque médio, por 3 meses.
+- **Custo de carregamento:** 2,7% ao mês sobre o estoque médio valorizado ao custo, por 3 meses. São 1,5% ao mês de custo de capital (18% ao ano, dividido por 12) e 1,2% ao mês de armazenagem, conforme `parametros.md`.
 
 ## Resultados
 
@@ -65,6 +65,10 @@ Sensibilidade do T e do SS (cenário A):
 - T = 30 e SS = 0, ou T = 0 e SS = 0: R$ 4,75 mi.
 
 Atendimento por janela, com orçamento de R$ 1,97 mi: antes de 20/11 99,81%; Black Friday 85,75%; Natal 59,83%; 23/12 a 29/12 49,18%. Com R$ 5,5 mi: 99,98%, 99,98%, 99,18% e 96,57%.
+
+Plano por fornecedor (cenário recomendado): tabela determinística, sem o agente. Mostra, por fornecedor, SKUs a comprar, unidades, custo financiado, primeiro pedido e sinais de risco. O total de custo bate com o gasto recomendado, R$ 4.999.987,74.
+
+Reforço de caixa: de R$ 1,97 mi para R$ 5,0 mi são R$ 3,03 mi a mais. A liquidação dos descontinuados gera até R$ 1,30 mi de receita, se 100% das unidades forem vendidas, o que cobre 43% do reforço. Com metade vendida, gera R$ 0,65 mi, ou 21%. Isso é receita, não lucro, e depende de uma elasticidade de preço ainda não medida.
 
 Diagnóstico da base (janela de 02/07 a 29/09/2026):
 
@@ -105,5 +109,5 @@ Limitação: não medimos com que frequência o modelo diverge da política dete
 - Em dias de ruptura a demanda é censurada, então a venda perdida é aproximada.
 - O efeito da liquidação não é medido, pois não há dados de elasticidade.
 - A margem bruta é alta (cerca de 77%). A sensibilidade está acima.
-- Datas são comparadas como texto no formato AAAA-MM-DD. Estoque e compras não são deduplicados na leitura; a qualidade os reporta.
+- Datas são comparadas como texto no formato AAAA-MM-DD. As duplicatas de estoque e compras são removidas na leitura e contadas na seção Qualidade.
 - `/api/agent` é público e não tem limite de taxa. Chamadas em excesso consomem a cota da Groq.
