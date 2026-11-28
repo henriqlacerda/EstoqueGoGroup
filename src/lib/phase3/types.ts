@@ -51,6 +51,8 @@ export interface Dataset {
   purchases: Purchase[];
   salesDuplicateRows: number;
   salesDuplicateConflicts: number;
+  stockDuplicateRows: number;
+  purchaseDuplicateRows: number;
 }
 
 export interface DemandStats {

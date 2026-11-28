@@ -65,12 +65,29 @@ export function parseUploadedData(files: CsvUploadTexts): Dataset {
       if (existing.units !== sale.units || existing.revenue !== sale.revenue) salesDuplicateConflicts += 1;
     } else salesByKey.set(key, sale);
   }
-  const stock: StockRecord[] = stockRows.map((row) => ({ sku: row.sku, date: row.data, units: number(row.estoque_disponivel) }));
-  const purchases: Purchase[] = purchaseRows.map((row) => ({
-    id: row.po_id, supplier: row.fornecedor, sku: row.sku, orderDate: row.data_pedido,
-    receiptDate: row.data_recebimento.trim() || null, quantity: number(row.quantidade), unit: row.unidade,
-  }));
-  return { skus, sales: [...salesByKey.values()], stock, purchases, salesDuplicateRows, salesDuplicateConflicts };
+  const stockByKey = new Map<string, StockRecord>();
+  let stockDuplicateRows = 0;
+  for (const row of stockRows) {
+    const record: StockRecord = { sku: row.sku, date: row.data, units: number(row.estoque_disponivel) };
+    const key = `${record.sku}|${record.date}`;
+    if (stockByKey.has(key)) stockDuplicateRows += 1;
+    else stockByKey.set(key, record);
+  }
+  const purchasesByKey = new Map<string, Purchase>();
+  let purchaseDuplicateRows = 0;
+  for (const row of purchaseRows) {
+    const purchase: Purchase = {
+      id: row.po_id, supplier: row.fornecedor, sku: row.sku, orderDate: row.data_pedido,
+      receiptDate: row.data_recebimento.trim() || null, quantity: number(row.quantidade), unit: row.unidade,
+    };
+    const key = `${purchase.id}|${purchase.sku}`;
+    if (purchasesByKey.has(key)) purchaseDuplicateRows += 1;
+    else purchasesByKey.set(key, purchase);
+  }
+  return {
+    skus, sales: [...salesByKey.values()], stock: [...stockByKey.values()], purchases: [...purchasesByKey.values()],
+    salesDuplicateRows, salesDuplicateConflicts, stockDuplicateRows, purchaseDuplicateRows,
+  };
 }
 
 export function toUnits(quantity: number, unit: string, caseUnits: number): number {

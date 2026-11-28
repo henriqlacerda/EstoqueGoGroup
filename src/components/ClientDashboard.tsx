@@ -55,6 +55,44 @@ function deterministicDecision(policy: SkuPolicy, ending: EndingInventoryMetric,
   return { sku: policy.sku, action: "manter", justification: "Posição projetada suficiente; nenhum pedido foi emitido." };
 }
 
+type SupplierPlanRow = {
+  supplier: string; skus: number; units: number; cost: number; firstOrder: string | null;
+  unstableLeadTime: number; historicalRupture: number; review: number;
+};
+
+function emptySupplierRow(supplier: string): SupplierPlanRow {
+  return { supplier, skus: 0, units: 0, cost: 0, firstOrder: null, unstableLeadTime: 0, historicalRupture: 0, review: 0 };
+}
+
+// Plano de compra por fornecedor: só unidades financiadas entram em pedido; cálculo determinístico, sem o agente.
+function buildSupplierPlan(report: Phase3Report, catalogBySku: Map<string, Sku>) {
+  const groups = new Map<string, SupplierPlanRow>();
+  for (const policy of report.recommended.policies) {
+    const sku = catalogBySku.get(policy.sku);
+    const ending = report.endingInventoryByScenario.recommended[policy.sku];
+    if (!sku || !ending) continue;
+    const decision = deterministicDecision(policy, ending, sku);
+    const row = groups.get(sku.supplier) ?? emptySupplierRow(sku.supplier);
+    if (policy.fundedQuantity > 0) {
+      row.skus += 1;
+      row.units += policy.fundedQuantity;
+      row.cost += policy.fundedQuantity * sku.unitCost;
+      if (policy.firstOrderDate && (!row.firstOrder || policy.firstOrderDate < row.firstOrder)) row.firstOrder = policy.firstOrderDate;
+      if (policy.leadTime.meanDays > 0 && policy.leadTime.sigmaDays / policy.leadTime.meanDays > 0.5) row.unstableLeadTime += 1;
+      if (policy.estimatedLostUnits > 0) row.historicalRupture += 1;
+    }
+    if (decision.action === "revisar") row.review += 1;
+    groups.set(sku.supplier, row);
+  }
+  const rows = [...groups.values()].filter((row) => row.skus > 0 || row.review > 0).sort((a, b) => b.cost - a.cost);
+  const total = rows.reduce((acc, row) => ({
+    ...acc, skus: acc.skus + row.skus, units: acc.units + row.units, cost: acc.cost + row.cost,
+    unstableLeadTime: acc.unstableLeadTime + row.unstableLeadTime,
+    historicalRupture: acc.historicalRupture + row.historicalRupture, review: acc.review + row.review,
+  }), emptySupplierRow("Total"));
+  return { rows, total };
+}
+
 function SampleTable({ rows }: { rows: Array<{ label: string; policy: SkuPolicy | null }> }) {
   const fields: Array<[string, (policy: SkuPolicy) => string]> = [
     ["Demanda média base / dia", (p) => number(p.baseMean)],
@@ -83,6 +121,7 @@ export default function ClientDashboard({ config }: { config: Phase3Config }) {
   const [agentPreview, setAgentPreview] = useState<AgentDecision[]>([]);
   const [agentReceivedCount, setAgentReceivedCount] = useState(0);
   const [agentPanelVisible, setAgentPanelVisible] = useState(false);
+  const [unknownFiles, setUnknownFiles] = useState<string[]>([]);
   const missingFiles = fileRequirements.filter(({ key }) => !files[key]);
   const ready = missingFiles.length === 0;
   const catalogBySku = useMemo(() => new Map(catalog.map((sku) => [sku.sku, sku])), [catalog]);
@@ -97,10 +136,22 @@ export default function ClientDashboard({ config }: { config: Phase3Config }) {
     (best, [sku, row]) => (row.endingCoverageDays ?? 0) > best.days ? { sku, days: row.endingCoverageDays ?? 0 } : best,
     { sku: "", days: 0 },
   );
+  const supplierPlan = report ? buildSupplierPlan(report, catalogBySku) : null;
 
   const selectFile = (key: FileKey, file: File | null) => {
     setFiles((current) => ({ ...current, [key]: file }));
     setReport(null); setCatalog([]); setError(""); setAgentStatus(""); setAgentDecisions({}); setAgentPreview([]); setAgentReceivedCount(0); setAgentPanelVisible(false);
+  };
+
+  // Aceita vários arquivos de uma vez (seleção múltipla ou arrastar e soltar); casa cada um pelo nome exato.
+  const assignFiles = (list: ArrayLike<File>) => {
+    const unknown: string[] = [];
+    for (const file of Array.from(list)) {
+      const match = fileRequirements.find((item) => item.filename === file.name);
+      if (match) selectFile(match.key, file);
+      else unknown.push(file.name);
+    }
+    setUnknownFiles(unknown);
   };
 
   async function calculate() {
@@ -186,6 +237,7 @@ export default function ClientDashboard({ config }: { config: Phase3Config }) {
           <a className="nav-link active" href="#resumo"><span>▦</span> Resumo</a>
           <a className="nav-link" href="#orcamento"><span>◷</span> Curva</a>
           <a className="nav-link" href="#skus"><span>≡</span> SKUs</a>
+          <a className="nav-link" href="#fornecedores"><span>▤</span> Compras</a>
           <a className="nav-link" href="#qualidade"><span>✓</span> Qualidade</a>
         </nav>
         <div className="sidebar-bottom"><span className="status-dot" /> Cálculo local no navegador</div>
@@ -198,8 +250,10 @@ export default function ClientDashboard({ config }: { config: Phase3Config }) {
 
           <section className="panel upload-panel">
             <div className="panel-heading"><div><p className="eyebrow">ENTRADA LOCAL</p><h2>Carregue os CSVs</h2></div><span className="subtle">4 arquivos · somente no navegador</span></div>
-            <div className="upload-grid">{fileRequirements.map(({ key, filename, label }) => <label className={`upload-field ${files[key] ? "upload-selected" : ""}`} key={key}><span className="upload-icon">↑</span><span className="upload-title">{label}</span><small>{files[key]?.name ?? filename}</small><input aria-label={`Selecionar ${filename}`} type="file" accept=".csv,text/csv" onChange={(event) => selectFile(key, event.target.files?.[0] ?? null)} /></label>)}</div>
+            <div className="upload-grid" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); assignFiles(event.dataTransfer.files); }}>{fileRequirements.map(({ key, filename, label }) => <label className={`upload-field ${files[key] ? "upload-selected" : ""}`} key={key}><span className="upload-icon">↑</span><span className="upload-title">{label}</span><small>{files[key]?.name ?? filename}</small><input aria-label={`Selecionar ${filename}`} type="file" accept=".csv,text/csv" onChange={(event) => selectFile(key, event.target.files?.[0] ?? null)} /></label>)}</div>
+            <div className="upload-bulk"><label className="secondary-button">Selecionar os quatro arquivos de uma vez<input type="file" accept=".csv,text/csv" multiple hidden onChange={(event) => { if (event.target.files) assignFiles(event.target.files); event.target.value = ""; }} /></label><span className="subtle">ou arraste os quatro para a grade acima</span></div>
             <div className="upload-actions"><button className="primary-button" type="button" disabled={!ready || busy} onClick={calculate}>{busy ? "Calculando no navegador…" : "Calcular análise"}</button><span className="subtle">Nenhum CSV é enviado à API.</span></div>
+            {unknownFiles.length ? <p className="upload-hint" role="alert">Arquivo não reconhecido: {unknownFiles.join(", ")}. Use os nomes exatos dos quatro arquivos.</p> : null}
             {!ready ? <p className="upload-hint">{missingFiles.length === fileRequirements.length ? "Envie os quatro arquivos para começar." : "Falta selecionar: "}{missingFiles.map((file) => file.filename).join(", ")}</p> : null}
             {error ? <p className="error-message" role="alert">{error}</p> : null}
           </section>
@@ -247,10 +301,14 @@ export default function ClientDashboard({ config }: { config: Phase3Config }) {
               {agentPanelVisible ? <div className="agent-preview"><h3>Resposta do agente · {agentReceivedCount} SKUs</h3>{agentPreview.length ? <div className="agent-preview-grid">{agentPreview.map((decision) => <article key={decision.sku}><b>{decision.sku} · {actionLabel[decision.action]}</b><span className="decision-source">{decision.fallback ? "fallback" : "agente"}</span><span>{decision.justification}</span></article>)}</div> : <p className="agent-status">Nenhuma resposta válida recebida.</p>}</div> : null}
             </section>
 
+            <section className="panel" id="fornecedores"><div className="panel-heading"><div><p className="eyebrow">ORDENS DE COMPRA</p><h2>Plano por fornecedor</h2></div><span className="subtle">Cenário recomendado · unidades financiadas</span></div>{supplierPlan ? <><div className="table-wrap"><table><thead><tr><th>Fornecedor</th><th>SKUs a comprar</th><th>Unidades</th><th>Custo financiado</th><th>Primeiro pedido</th><th>Lead time instável</th><th>Ruptura histórica</th><th>Revisar</th></tr></thead><tbody>{supplierPlan.rows.map((row) => <tr key={row.supplier}><th>{row.supplier}</th><td>{row.skus}</td><td>{number(row.units)}</td><td>{money(row.cost)}</td><td>{row.firstOrder ?? "—"}</td><td>{row.unstableLeadTime}</td><td>{row.historicalRupture}</td><td>{row.review}</td></tr>)}</tbody><tfoot><tr><th>Total</th><td>{supplierPlan.total.skus}</td><td>{number(supplierPlan.total.units)}</td><td>{money(supplierPlan.total.cost)}</td><td>—</td><td>{supplierPlan.total.unstableLeadTime}</td><td>{supplierPlan.total.historicalRupture}</td><td>{supplierPlan.total.review}</td></tr></tfoot></table></div><p className="subtle">Lead time instável: σL/L̄ acima de 0,5. Ruptura histórica: SKU com venda perdida na janela base. Revisar: decisão de revisão do painel.</p></> : null}</section>
+
             <section className="panel" id="qualidade">
               <div className="panel-heading"><div><p className="eyebrow">CONFERÊNCIA DA BASE</p><h2>Relatório de qualidade</h2></div><span className="subtle">Gerado no navegador a partir dos quatro arquivos</span></div>
               <div className="quality-grid">
                 <div className="quality-item"><span>Duplicatas de vendas removidas</span><strong>{report.quality.duplicateRows.vendas_diarias}</strong><small>{report.quality.duplicateSalesConflicts} grupos com valores divergentes</small></div>
+                <div className="quality-item"><span>Duplicatas de estoque removidas</span><strong>{report.quality.duplicateRows.estoque_diario}</strong><small>mesmo SKU e data; primeira linha mantida</small></div>
+                <div className="quality-item"><span>Duplicatas de compras removidas</span><strong>{report.quality.duplicateRows.compras}</strong><small>mesmo pedido e SKU; primeira linha mantida</small></div>
                 <div className="quality-item"><span>Estoque negativo</span><strong>{report.quality.negativeStockRows}</strong><small>tratado como zero; ≤ 0 com venda conta ruptura</small></div>
                 <div className="quality-item"><span>SKUs fora do cadastro</span><strong>{Object.values(report.quality.outOfCatalog).reduce((sum, value) => sum + value, 0)}</strong><small>em vendas, estoque e compras</small></div>
                 <div className="quality-item"><span>Recebimento antes do pedido</span><strong>{report.quality.receiptBeforeOrder}</strong><small>excluídos da amostra de lead time</small></div>

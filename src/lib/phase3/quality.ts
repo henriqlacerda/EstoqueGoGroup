@@ -30,8 +30,8 @@ export function buildQualityReport(
     duplicateRows: {
       skus: duplicateRows(data.skus, (row) => row.sku),
       vendas_diarias: data.salesDuplicateRows,
-      estoque_diario: duplicateRows(data.stock, (row) => `${row.sku}|${row.date}`),
-      compras: duplicateRows(data.purchases, (row) => `${row.id}|${row.sku}`),
+      estoque_diario: data.stockDuplicateRows,
+      compras: data.purchaseDuplicateRows,
     },
     duplicateSalesConflicts: data.salesDuplicateConflicts,
     negativeStockTreatment: "Saldos abaixo de zero tratados como zero na posição e na simulação; dias com saldo final ≤ 0 e venda contam como ruptura.",

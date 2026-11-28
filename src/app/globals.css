@@ -178,3 +178,14 @@ thead small { display: block; margin-top: 4px; color: #9aa69e; font-size: 8px; f
   .agent-preview-grid { grid-template-columns: 1fr; }
   .source-list { grid-template-columns: 1fr; }
 }
+
+.upload-bulk {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+}
+.upload-bulk input[type="file"] {
+  display: none;
+}
