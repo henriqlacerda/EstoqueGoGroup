@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { RECOMMENDED_BUDGET } from "@/lib/phase3/aggregation";
 import { aggregatePhase3 } from "@/lib/phase3/aggregation";
 import { parseUploadedData } from "@/lib/phase3/reader";
@@ -131,6 +131,8 @@ export default function ClientDashboard({ config }: { config: Phase3Config }) {
   const [agentPreview, setAgentPreview] = useState<AgentDecision[]>([]);
   const [agentReceivedCount, setAgentReceivedCount] = useState(0);
   const [agentPanelVisible, setAgentPanelVisible] = useState(false);
+  const agentRunningRef = useRef(false);
+  const agentRunIdRef = useRef(0);
   const [unknownFiles, setUnknownFiles] = useState<string[]>([]);
   const missingFiles = fileRequirements.filter(({ key }) => !files[key]);
   const ready = missingFiles.length === 0;
@@ -150,6 +152,9 @@ export default function ClientDashboard({ config }: { config: Phase3Config }) {
 
   const selectFile = (key: FileKey, file: File | null) => {
     setFiles((current) => ({ ...current, [key]: file }));
+    agentRunIdRef.current += 1;
+    agentRunningRef.current = false;
+    setAgentBusy(false);
     setReport(null); setCatalog([]); setError(""); setAgentStatus(""); setAgentDecisions({}); setAgentPreview([]); setAgentReceivedCount(0); setAgentPanelVisible(false);
   };
 
@@ -166,7 +171,10 @@ export default function ClientDashboard({ config }: { config: Phase3Config }) {
 
   async function calculate() {
     if (!ready) return;
-    setBusy(true); setError(""); setReport(null); setAgentDecisions({}); setAgentPreview([]);
+    agentRunIdRef.current += 1;
+    agentRunningRef.current = false;
+    setAgentBusy(false);
+    setBusy(true); setError(""); setAgentStatus(""); setReport(null); setAgentDecisions({}); setAgentPreview([]); setAgentReceivedCount(0); setAgentPanelVisible(false);
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     try {
       const sources = {} as CsvUploadTexts;
@@ -180,40 +188,62 @@ export default function ClientDashboard({ config }: { config: Phase3Config }) {
   }
 
   async function sendAgentSummary() {
-    if (!report) return;
-    const endMetrics = report.endingInventoryByScenario.recommended;
-    const selected = [...report.recommended.policies].filter((policy) => policy.baseMean > 0)
-      .sort((a, b) => b.projectedUnmetUnits - a.projectedUnmetUnits || a.sku.localeCompare(b.sku)).slice(0, 30);
-    if (selected.length !== 30) { setAgentStatus("A base precisa ter pelo menos 30 SKUs com demanda para enviar o resumo."); return; }
-    const summary = selected.map((policy) => {
-      const sku = catalogBySku.get(policy.sku)!;
-      const ending = endMetrics[policy.sku];
-      const decision = deterministicDecision(policy, ending, sku);
-      return {
-        sku: policy.sku, status: policy.status, demandMean: policy.baseMean, position: policy.openingPosition,
-        reorderPoint: policy.reorderPoint, targetLevel: policy.targetLevel, suggestedUnits: policy.orderQuantity,
-        fundedUnits: policy.fundedQuantity, coverageDays: policy.coverage, unmetUnits: policy.projectedUnmetUnits,
-        endingStock: ending.endingStock, endingCoverageDays: ending.endingCoverageDays, excess365Value: ending.excess365Value,
-        unitCost: sku.unitCost, liquidationAllowed: policy.liquidationPrice !== null && policy.liquidationPrice >= sku.unitCost,
-        liquidationPrice: policy.liquidationPrice, deterministicAction: decision.action, deterministicReason: decision.justification,
-      };
-    });
-    setAgentBusy(true); setAgentStatus(""); setAgentDecisions({}); setAgentPreview([]); setAgentReceivedCount(0); setAgentPanelVisible(true);
-    const collected: AgentDecision[] = [];
+    if (agentRunningRef.current || !report) return;
+    agentRunningRef.current = true;
+    const runId = ++agentRunIdRef.current;
     try {
+      const endMetrics = report.endingInventoryByScenario.recommended;
+      const selected = [...report.recommended.policies].filter((policy) => policy.baseMean > 0)
+        .sort((a, b) => b.projectedUnmetUnits - a.projectedUnmetUnits || a.sku.localeCompare(b.sku)).slice(0, 30);
+      if (selected.length !== 30) {
+        if (runId !== agentRunIdRef.current) return;
+        setAgentStatus("A base precisa ter pelo menos 30 SKUs com demanda para enviar o resumo.");
+        return;
+      }
+      const summary = selected.map((policy) => {
+        const sku = catalogBySku.get(policy.sku)!;
+        const ending = endMetrics[policy.sku];
+        const decision = deterministicDecision(policy, ending, sku);
+        return {
+          sku: policy.sku, status: policy.status, demandMean: policy.baseMean, position: policy.openingPosition,
+          reorderPoint: policy.reorderPoint, targetLevel: policy.targetLevel, suggestedUnits: policy.orderQuantity,
+          fundedUnits: policy.fundedQuantity, coverageDays: policy.coverage, unmetUnits: policy.projectedUnmetUnits,
+          endingStock: ending.endingStock, endingCoverageDays: ending.endingCoverageDays, excess365Value: ending.excess365Value,
+          unitCost: sku.unitCost, liquidationAllowed: policy.liquidationPrice !== null && policy.liquidationPrice >= sku.unitCost,
+          liquidationPrice: policy.liquidationPrice, deterministicAction: decision.action, deterministicReason: decision.justification,
+        };
+      });
+      if (runId !== agentRunIdRef.current) return;
+      setAgentBusy(true);
+      if (runId !== agentRunIdRef.current) return;
+      setAgentStatus("");
+      if (runId !== agentRunIdRef.current) return;
+      setAgentDecisions({});
+      if (runId !== agentRunIdRef.current) return;
+      setAgentPreview([]);
+      if (runId !== agentRunIdRef.current) return;
+      setAgentReceivedCount(0);
+      if (runId !== agentRunIdRef.current) return;
+      setAgentPanelVisible(true);
+      const collected: AgentDecision[] = [];
       for (let start = 0; start < summary.length; start += 10) {
+        if (runId !== agentRunIdRef.current) return;
         const batch = summary.slice(start, start + 10);
+        if (runId !== agentRunIdRef.current) return;
         setAgentDecisions((current) => ({
           ...current,
           ...Object.fromEntries(batch.map((row) => [row.sku, {
             sku: row.sku, action: row.deterministicAction, justification: row.deterministicReason, fallback: true,
           } satisfies AgentDecision])),
         }));
+        if (runId !== agentRunIdRef.current) return;
         const response = await fetch("/api/agent", {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ selectedSkus: batch }),
         });
+        if (runId !== agentRunIdRef.current) return;
         const result = await response.json();
+        if (runId !== agentRunIdRef.current) return;
         if (!response.ok) throw new Error(result.error ?? "Falha ao enviar resumo.");
         const expectedSkus = new Set(batch.map((row) => row.sku));
         const receivedSkus = new Set<string>();
@@ -227,15 +257,26 @@ export default function ClientDashboard({ config }: { config: Phase3Config }) {
           }
         }
         collected.push(...decisions);
+        if (runId !== agentRunIdRef.current) return;
         setAgentDecisions((current) => ({ ...current, ...Object.fromEntries(decisions.map((decision) => [decision.sku, decision])) }));
+        if (runId !== agentRunIdRef.current) return;
         setAgentReceivedCount(collected.filter((decision) => !decision.fallback).length);
       }
+      if (runId !== agentRunIdRef.current) return;
       setAgentPreview(collected);
+      if (runId !== agentRunIdRef.current) return;
       const agentCount = collected.filter((decision) => !decision.fallback).length;
+      if (runId !== agentRunIdRef.current) return;
       setAgentStatus(`Respostas do agente: ${agentCount} de ${summary.length}. Fallback determinístico: ${collected.length - agentCount}.`);
     } catch (reason) {
+      if (runId !== agentRunIdRef.current) return;
       setAgentStatus(reason instanceof Error ? reason.message : "Falha ao enviar os resumos.");
-    } finally { setAgentBusy(false); }
+    } finally {
+      if (runId === agentRunIdRef.current) {
+        setAgentBusy(false);
+        agentRunningRef.current = false;
+      }
+    }
   }
 
   return (
